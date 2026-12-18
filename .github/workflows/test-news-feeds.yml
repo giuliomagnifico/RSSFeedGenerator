@@ -21,6 +21,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - run: pip install beautifulsoup4
       - run: python -m unittest -v test_news_feeds
 
   live:
@@ -39,6 +40,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - run: pip install beautifulsoup4
       - name: Fetch and generate live feed
         run: python ${{ matrix.script }}
       - name: Verify generated XML

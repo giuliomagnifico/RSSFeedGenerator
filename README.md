@@ -12,7 +12,7 @@ Reuters Technology: https://giuliomagnifico.github.io/RSSFeedGenerator/reuters-t
 
 AP News Technology: https://giuliomagnifico.github.io/RSSFeedGenerator/apnews-technology.xml
 
-I due feed tecnologici usano fonti RSS pubbliche: [Google News (Reuters Technology)](https://news.google.com/rss/search?q=when%3A7d+site%3Areuters.com%2Ftechnology&hl=en-US&gl=US&ceid=US%3Aen) e [Associated Press su Flipboard](https://flipboard.com/@associatedpress/technology-uvt65hdqz.rss). Non effettuano scraping diretto delle testate. Contengono solo titoli, link e date, fino a 100 articoli, con deduplicazione e conservazione dell'ultimo XML in caso di errori. I link Reuters possono passare da Google News. Le fonti possono non includere tutti gli articoli delle pagine originali; gli XML saranno disponibili dopo la prima generazione riuscita.
+I due generatori leggono direttamente l'HTML delle pagine [Reuters Technology](https://www.reuters.com/technology/) e [AP News Technology](https://apnews.com/technology), senza intermediari. Generano solo titoli e link originali, più date quando presenti nella pagina, fino a 100 articoli. Conservano l'ultimo XML valido in caso di errori o blocchi. Non aggirano le protezioni dei siti e non effettuano nuovi tentativi in caso di errori HTTP. Le condizioni d'uso richiedono autorizzazione per l'accesso automatizzato; verificare di averla prima di attivare la generazione. Gli XML saranno disponibili dopo la prima generazione riuscita.
 
 ### License
 

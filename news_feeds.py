@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""Generate headline-only RSS from public publisher-specific upstream feeds."""
+"""Generate headline-only RSS from the publishers' public section pages."""
 import os
+import re
 import tempfile
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import format_datetime, parsedate_to_datetime
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
+from typing import Optional
+from urllib.parse import urljoin, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
+
+from bs4 import BeautifulSoup
 
 MAX_ITEMS = 100
 MAX_BYTES = 5 * 1024 * 1024
@@ -16,7 +20,7 @@ ROOT = Path(__file__).resolve().parent
 SITE = "https://giuliomagnifico.github.io/RSSFeedGenerator/"
 HEADERS = {
     "User-Agent": "RSSFeedGenerator/1.0 (+https://github.com/giuliomagnifico/RSSFeedGenerator)",
-    "Accept": "application/rss+xml, application/xml, text/xml",
+    "Accept": "text/html, application/xhtml+xml",
 }
 
 
@@ -24,7 +28,6 @@ HEADERS = {
 class Feed:
     title: str
     website: str
-    upstream: str
     filename: str
     description: str
 
@@ -32,16 +35,14 @@ class Feed:
 REUTERS = Feed(
     "Reuters Technology",
     "https://www.reuters.com/technology/",
-    "https://news.google.com/rss/search?q=when%3A7d+site%3Areuters.com%2Ftechnology&hl=en-US&gl=US&ceid=US%3Aen",
     "reuters-technology.xml",
-    "Reuters technology headlines indexed by Google News.",
+    "Headlines from the Reuters Technology page.",
 )
 AP = Feed(
     "AP News Technology",
     "https://apnews.com/technology",
-    "https://flipboard.com/@associatedpress/technology-uvt65hdqz.rss",
     "apnews-technology.xml",
-    "Technology headlines selected by Associated Press on Flipboard.",
+    "Headlines from the AP News Technology page.",
 )
 
 
@@ -49,7 +50,7 @@ AP = Feed(
 class Article:
     title: str
     link: str
-    published: datetime
+    published: Optional[datetime]
 
 
 def parse_date(value):
@@ -71,25 +72,84 @@ def canonical_url(value, feed):
     if not value:
         return None
     try:
-        url = urlsplit(value.strip())
+        url = urlsplit(urljoin(feed.website, value.strip()))
     except ValueError:
         return None
     if url.scheme not in ("http", "https") or url.username or url.password:
         return None
     host = url.hostname
     if host in ("reuters.com", "www.reuters.com") and feed == REUTERS:
-        if not url.path.startswith("/technology/") or url.path.rstrip("/").count("/") < 2:
+        # Reuters article URLs end with an ISO date, unlike section links.
+        if not re.search(r"-\d{4}-\d{2}-\d{2}/?$", url.path):
             return None
         return urlunsplit(("https", "www.reuters.com", url.path.rstrip("/") + "/", "", ""))
-    if host == "news.google.com" and feed == REUTERS:
-        prefixes = ("/rss/articles/", "/articles/", "/read/")
-        if any(url.path.startswith(prefix) and len(url.path) > len(prefix) for prefix in prefixes):
-            # Keep Google's stable article link rather than trying to decode private endpoints.
-            return urlunsplit(("https", host, url.path, "", ""))
     if host in ("apnews.com", "www.apnews.com") and feed == AP:
         if url.path.startswith("/article/") and len(url.path) > len("/article/"):
             return urlunsplit(("https", "apnews.com", url.path.rstrip("/"), "", ""))
     return None
+
+
+def clean_text(value):
+    return " ".join((value or "").split())
+
+
+def article_date(anchor, link, feed):
+    # Only use a timestamp from a container that belongs to this one story.
+    for container in [anchor, *list(anchor.parents)[:5]]:
+        if container.name in ("main", "body", "html"):
+            break
+        links = {canonical_url(a.get("href"), feed) for a in container.select("a[href]")}
+        links.discard(None)
+        if links - {link}:
+            break
+        for node in container.select("time[datetime], [itemprop=datePublished][content]"):
+            date = parse_date(node.get("datetime") or node.get("content"))
+            if date:
+                return date
+        for node in container.select("[data-timestamp]"):
+            stamp = node.get("data-timestamp", "")
+            try:
+                value = float(stamp)
+                if value > 1e12:
+                    value /= 1000
+                date = datetime.fromtimestamp(value, tz=timezone.utc)
+                if 2000 <= date.year <= 2100:
+                    return date
+            except (ValueError, OverflowError, OSError):
+                pass
+    return None
+
+
+def parse_page(payload, feed):
+    soup = BeautifulSoup(payload, "html.parser")
+    # Prefer the editorial content, not links from the site's global menu.
+    scope = soup.select_one("main, [role=main], .Page-content")
+    if scope is None:
+        raise ValueError("No main article area found; preserving existing XML")
+    for unwanted in scope.select("nav, footer, aside, [role=navigation]"):
+        if unwanted.parent is not None:
+            unwanted.decompose()
+    results = {}
+    for anchor in scope.select("a[href]"):
+        link = canonical_url(anchor.get("href"), feed)
+        if not link:
+            continue
+        heading = anchor.select_one("h1, h2, h3, h4, [data-testid=Heading]")
+        if heading:
+            title = clean_text(heading.get_text(" ", strip=True))
+        else:
+            title = clean_text(anchor.get_text(" ", strip=True))
+        if not title or title.lower() in ("read more", "read full story", "watch", "view more"):
+            continue
+        if len(title) < 12:
+            continue
+        published = article_date(anchor, link, feed)
+        if link not in results:
+            results[link] = Article(title, link, published)
+        elif published and not results[link].published:
+            old = results[link]
+            results[link] = Article(old.title, link, published)
+    return list(results.values())
 
 
 def parse_feed(payload, feed):
@@ -99,28 +159,24 @@ def parse_feed(payload, feed):
     articles = {}
     for item in root.findall("./channel/item"):
         link = canonical_url(item.findtext("link"), feed)
-        title = " ".join((item.findtext("title") or "").split())
+        title = clean_text(item.findtext("title"))
         published = parse_date(item.findtext("pubDate"))
-        if feed == REUTERS:
-            source = (item.findtext("source") or "").strip().lower()
-            if source and source != "reuters":
-                continue
-            if title.endswith(" - Reuters"):
-                title = title[:-len(" - Reuters")].strip()
-        if not link or not title or not published:
-            continue
-        article = Article(title, link, published)
-        if link not in articles or published >= articles[link].published:
-            articles[link] = article
+        if link and title:
+            articles[link] = Article(title, link, published)
     return list(articles.values())
 
 
-def fetch_feed(url):
+def fetch_page(url):
     request = Request(url, headers=HEADERS)
+    # Ordinary HTTP request; errors (401/403/429 etc.) propagate without retries.
     with urlopen(request, timeout=30) as response:
+        if response.headers.get_content_type() not in ("text/html", "application/xhtml+xml"):
+            raise ValueError("Expected an HTML section page")
+        if urlsplit(response.geturl()).hostname != urlsplit(url).hostname:
+            raise ValueError("Unexpected redirect away from publisher")
         payload = response.read(MAX_BYTES + 1)
     if len(payload) > MAX_BYTES:
-        raise ValueError("Upstream feed is too large")
+        raise ValueError("Page is too large")
     return payload
 
 
@@ -147,20 +203,29 @@ def build_feed(articles, feed):
         ET.SubElement(item, "title").text = article.title
         ET.SubElement(item, "link").text = article.link
         ET.SubElement(item, "guid", isPermaLink="true").text = article.link
-        ET.SubElement(item, "pubDate").text = format_datetime(article.published, usegmt=True)
+        if article.published:
+            ET.SubElement(item, "pubDate").text = format_datetime(article.published, usegmt=True)
     ET.indent(root, space="  ")
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
 
 def generate(feed, output=None):
     output = Path(output) if output is not None else ROOT / feed.filename
-    fresh = parse_feed(fetch_feed(feed.upstream), feed)
+    fresh = parse_page(fetch_page(feed.website), feed)
     if not fresh:
         raise ValueError(f"No valid articles for {feed.title}; preserving existing XML")
     previous = parse_feed(output.read_bytes(), feed) if output.exists() else []
-    merged = {article.link: article for article in previous}
-    merged.update({article.link: article for article in fresh})
-    articles = sorted(merged.values(), key=lambda article: (article.published, article.link), reverse=True)[:MAX_ITEMS]
+    # Preserve the section's editorial order and append older, unseen stories.
+    old = {article.link: article for article in previous}
+    merged = {}
+    for article in fresh:
+        prior = old.get(article.link)
+        if prior and not article.published:
+            article = Article(article.title, article.link, prior.published)
+        merged[article.link] = article
+    for article in previous:
+        merged.setdefault(article.link, article)
+    articles = list(merged.values())[:MAX_ITEMS]
     payload = build_feed(articles, feed)
     if not parse_feed(payload, feed):
         raise ValueError("Generated feed is invalid; preserving existing XML")
@@ -173,4 +238,4 @@ def generate(feed, output=None):
     finally:
         if temporary and os.path.exists(temporary):
             os.unlink(temporary)
-    print(f"Updated {output.name}: {len(articles)} articles ({len(fresh)} from upstream)")
+    print(f"Updated {output.name}: {len(articles)} articles ({len(fresh)} from page)")
