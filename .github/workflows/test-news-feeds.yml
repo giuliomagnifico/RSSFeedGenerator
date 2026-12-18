@@ -22,3 +22,24 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m unittest -v test_news_feeds
+
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - script: reuters.py
+            output: reuters-technology.xml
+          - script: apnews.py
+            output: apnews-technology.xml
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch and generate live feed
+        run: python ${{ matrix.script }}
+      - name: Verify generated XML
+        run: python -c "import xml.etree.ElementTree as ET; assert ET.parse('${{ matrix.output }}').find('./channel/item') is not None"
