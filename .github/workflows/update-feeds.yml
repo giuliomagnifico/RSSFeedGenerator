@@ -50,6 +50,14 @@ jobs:
         run: python reddit.py
         continue-on-error: true
 
+      - name: Generate Reuters Technology feed
+        run: python reuters.py
+        continue-on-error: true
+
+      - name: Generate AP News Technology feed
+        run: python apnews.py
+        continue-on-error: true
+
       - name: Update generated feed metadata
         run: |
           python - <<'PY'
