@@ -46,10 +46,6 @@ jobs:
         run: python lastampa.py
         continue-on-error: true
 
-      - name: Generate Reddit r/italy feed
-        run: python reddit.py
-        continue-on-error: true
-
       - name: Update generated feed metadata
         run: |
           python - <<'PY'
