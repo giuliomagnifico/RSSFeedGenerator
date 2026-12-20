@@ -42,10 +42,6 @@ jobs:
         run: python avvenire.py
         continue-on-error: true
 
-      - name: Generate La Stampa feed
-        run: python lastampa.py
-        continue-on-error: true
-
       - name: Update generated feed metadata
         run: |
           python - <<'PY'
@@ -56,7 +52,6 @@ jobs:
           generators = {
               "avvenire.xml": "Avvenire by Giulio Magnifico",
               "ilpost.xml": "Il Post by Giulio Magnifico",
-              "lastampa.xml": "La Stampa by Giulio Magnifico",
           }
 
           for filename, generator_text in generators.items():
